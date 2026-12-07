@@ -28,6 +28,9 @@ jobs:
 
             cd /var/www/entrepreneur-desk/backend
 
+            echo "Cleaning Previous Local Environment Changes..."
+            git restore -- .env
+
             echo "Pulling Latest Code..."
             git pull origin main
 
