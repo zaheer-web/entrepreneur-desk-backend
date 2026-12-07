@@ -9,43 +9,78 @@ import {
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
-const esc = (v = '') =>
-  String(v)
+const SITE_NAME = 'Entrepreneur Desk';
+const THEME_COLOR = '#d8b052';
+
+const DEFAULT_DESCRIPTION =
+  'Explore founder stories, startup insights, business news and in-depth conversations with entrepreneurs building the future of business.';
+
+const DEFAULT_OG_IMAGE = '/og-image.png';
+
+const esc = (value = '') =>
+  String(value)
     .replaceAll('&', '&amp;')
     .replaceAll('"', '&quot;')
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;');
 
-// Convert relative and localhost URLs into production URLs
 const abs = (base, value) => {
   if (!value) return '';
 
-  const raw = String(value).trim();
-
   try {
-    const url = new URL(raw, `${base}/`);
+    const url = new URL(value, `${base}/`);
 
-    const localHosts = [
-      'localhost',
-      '127.0.0.1',
-      '0.0.0.0'
-    ];
-
-    // Replace localhost URLs with production domain
-    if (localHosts.includes(url.hostname)) {
-      return `${base}${url.pathname}${url.search}${url.hash}`;
+    if (
+      ['localhost', '127.0.0.1', '0.0.0.0'].includes(
+        url.hostname
+      )
+    ) {
+      const productionBase = new URL(base);
+      url.protocol = productionBase.protocol;
+      url.host = productionBase.host;
     }
 
-    // Return absolute URL
     return url.href;
   } catch {
-    return `${base}${raw.startsWith('/') ? '' : '/'}${raw}`;
+    return `${base}/${String(value).replace(/^\/+/, '')}`;
   }
 };
 
-export const createSeoController = ({ db, col }) => ({
+const getKeywords = (seo) => {
+  const keywords =
+    seo.metaKeywords ||
+    seo.meta_keywords ||
+    [];
 
-  // GET ALL SEO PAGES
+  if (Array.isArray(keywords)) {
+    return keywords.join(', ');
+  }
+
+  return String(keywords || '');
+};
+
+const removeExistingSeoTags = (html) => {
+  const patterns = [
+    /<title\b[^>]*>[\s\S]*?<\/title>/gi,
+    /<meta\b[^>]*name=["']description["'][^>]*>/gi,
+    /<meta\b[^>]*name=["']keywords["'][^>]*>/gi,
+    /<meta\b[^>]*name=["']theme-color["'][^>]*>/gi,
+    /<link\b[^>]*rel=["']canonical["'][^>]*>/gi,
+
+    /<meta\b[^>]*property=["']og:[^"']+["'][^>]*>/gi,
+    /<meta\b[^>]*name=["']twitter:[^"']+["'][^>]*>/gi,
+
+    /<script\b[^>]*type=["']application\/ld\+json["'][^>]*>[\s\S]*?<\/script>/gi
+  ];
+
+  for (const pattern of patterns) {
+    html = html.replace(pattern, '');
+  }
+
+  return html;
+};
+
+export const createSeoController = ({ db, col }) => ({
   list: async (_req, res) => {
     const pages = await seoCollection(db)
       .find({}, { projection: { _id: 0 } })
@@ -55,22 +90,21 @@ export const createSeoController = ({ db, col }) => ({
     res.json(pages);
   },
 
-  // SAVE SEO PAGE
   save: async (req, res) => {
-    const d = req.body || {};
+    const data = req.body || {};
 
-    if (!d.path || !d.title) {
+    if (!data.path || !data.title) {
       return res.status(400).json({
         detail: 'Path and meta title are required'
       });
     }
 
-    const pathKey = d.path.startsWith('/')
-      ? d.path
-      : `/${d.path}`;
+    const pathKey = data.path.startsWith('/')
+      ? data.path
+      : `/${data.path}`;
 
     const clean = {
-      ...d,
+      ...data,
       path: pathKey,
       updated_at: new Date().toISOString()
     };
@@ -84,16 +118,16 @@ export const createSeoController = ({ db, col }) => ({
     res.json(clean);
   },
 
-  // DELETE SEO PAGE
   remove: async (req, res) => {
+    const pagePath = `/${req.params.path.replace(/^\/+/, '')}`;
+
     await seoCollection(db).deleteOne({
-      path: `/${req.params.path.replace(/^\/+/, '')}`
+      path: pagePath
     });
 
     res.json({ ok: true });
   },
 
-  // GET GLOBAL TAGS
   tags: async (_req, res) => {
     const tags = await tagCollection(db)
       .find({}, { projection: { _id: 0 } })
@@ -102,7 +136,6 @@ export const createSeoController = ({ db, col }) => ({
     res.json(tags);
   },
 
-  // SAVE GLOBAL TAGS
   saveTags: async (req, res) => {
     const tags = {
       ...req.body,
@@ -123,19 +156,16 @@ export const createSeoController = ({ db, col }) => ({
     res.json(tags);
   },
 
-  // SEO HTML RENDERER
   render: async (req, res) => {
-
     const base = (
       process.env.SITE_URL ||
       `${req.protocol}://${req.get('host')}`
-    ).replace(/\/+$/, '');
+    ).replace(/\/$/, '');
 
     const routePath = decodeURIComponent(
-      req.query?.path || req.seoPath || req.path || '/'
+      req.query?.path || req.path || '/'
     ).split('?')[0] || '/';
 
-    // FIND NORMAL PAGE SEO
     let seo = await seoCollection(db).findOne(
       { path: routePath },
       { projection: { _id: 0 } }
@@ -143,11 +173,12 @@ export const createSeoController = ({ db, col }) => ({
 
     let post = null;
 
-    // FIND DYNAMIC STORY SEO
+    // Dynamic story SEO
     if (!seo && routePath.startsWith('/story/')) {
+      const slug = routePath.slice(7);
 
       post = await col('posts').findOne({
-        slug: routePath.slice(7),
+        slug,
         status: 'published',
         deleted: { $ne: true }
       }, {
@@ -155,9 +186,7 @@ export const createSeoController = ({ db, col }) => ({
       });
 
       if (post) {
-
         seo = post.seo || {
-
           title:
             post.seo_title ||
             post.title,
@@ -178,8 +207,7 @@ export const createSeoController = ({ db, col }) => ({
             [],
 
           canonicalUrl:
-            post.canonical_url ||
-            '',
+            post.canonical_url || '',
 
           ogTitle:
             post.og_title ||
@@ -196,6 +224,10 @@ export const createSeoController = ({ db, col }) => ({
             post.og_image ||
             post.image ||
             '',
+
+          ogImageAlt:
+            post.og_image_alt ||
+            post.title,
 
           twitterTitle:
             post.twitter_title ||
@@ -230,37 +262,25 @@ export const createSeoController = ({ db, col }) => ({
       }
     }
 
-    // DEFAULT SEO
     seo ||= {
-      title: 'Entrepreneur Desk',
-      description:
-        'Founder stories, startup insights and business news.'
+      title: SITE_NAME,
+      description: DEFAULT_DESCRIPTION
     };
 
-    // SITE SETTINGS
-    const s =
+    const settings =
       await col('settings').findOne({ id: 'site' }) || {};
 
-    // SEO TITLE
+    const globalTags =
+      await tagCollection(db).findOne({ id: 'global' }) || {};
+
     const title =
-      seo.title ||
-      'Entrepreneur Desk';
+      seo.title || SITE_NAME;
 
-    // META DESCRIPTION
     const description =
-      seo.description ||
-      '';
+      routePath === '/' && (!seo.description || seo.description.length < 110)
+        ? DEFAULT_DESCRIPTION
+        : seo.description || DEFAULT_DESCRIPTION;
 
-    // OG IMAGE
-    const image = abs(
-      base,
-      seo.ogImage ||
-      seo.og_image ||
-      s.default_og_image ||
-      '/og-image.png'
-    );
-
-    // CANONICAL URL
     const canonical = abs(
       base,
       seo.canonicalUrl ||
@@ -268,58 +288,40 @@ export const createSeoController = ({ db, col }) => ({
       routePath
     );
 
-    // GLOBAL TAGS
-    const tags =
-      await tagCollection(db).findOne({
-        id: 'global'
-      }) || {};
+    const image = abs(
+      base,
+      seo.ogImage ||
+      seo.og_image ||
+      settings.default_og_image ||
+      DEFAULT_OG_IMAGE
+    );
 
-    // READ FRONTEND HTML
-    let html;
+    const imageAlt =
+      seo.ogImageAlt ||
+      seo.og_image_alt ||
+      seo.title ||
+      SITE_NAME;
 
-    try {
+    const ogTitle =
+      seo.ogTitle ||
+      seo.og_title ||
+      title;
 
-      const frontendPath = path.resolve(
-        process.env.FRONTEND_DIST_PATH ||
-        path.resolve(here, '../../../frontend/dist')
-      );
+    const ogDescription =
+      seo.ogDescription ||
+      seo.og_description ||
+      description;
 
-      html = await fs.readFile(
-        path.join(frontendPath, 'index.html'),
-        'utf8'
-      );
+    const twitterTitle =
+      seo.twitterTitle ||
+      seo.twitter_title ||
+      ogTitle;
 
-    } catch (error) {
+    const twitterDescription =
+      seo.twitterDescription ||
+      seo.twitter_description ||
+      ogDescription;
 
-      console.error(
-        'SEO FRONTEND HTML ERROR:',
-        error.message
-      );
-
-      html = `<!doctype html>
-<html>
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-</head>
-<body>
-<div id="root"></div>
-</body>
-</html>`;
-
-    }
-
-    // META KEYWORDS
-    const keywords =
-      seo.metaKeywords ||
-      seo.meta_keywords ||
-      [];
-
-    const keywordsContent = Array.isArray(keywords)
-      ? keywords.join(', ')
-      : keywords;
-
-    // TWITTER IMAGE
     const twitterImage = abs(
       base,
       seo.twitterImage ||
@@ -327,107 +329,112 @@ export const createSeoController = ({ db, col }) => ({
       image
     );
 
-    // JSON-LD SCHEMA
-    const jsonld = JSON.stringify(
+    const keywords = getKeywords(seo);
+
+    // Read frontend HTML
+    let html;
+
+    try {
+      const distPath =
+        process.env.FRONTEND_DIST_PATH ||
+        path.resolve(here, '../../../frontend/dist');
+
+      html = await fs.readFile(
+        path.resolve(distPath, 'index.html'),
+        'utf8'
+      );
+    } catch (error) {
+      console.error('SEO HTML read error:', error);
+
+      html = `
+        <!doctype html>
+        <html>
+          <head>
+            <meta charset="UTF-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1.0">
+          </head>
+          <body>
+            <div id="root"></div>
+          </body>
+        </html>
+      `;
+    }
+
+    // Structured data
+    const schema =
       seo.schema || {
         '@context': 'https://schema.org',
         '@type': 'WebPage',
         name: title,
+        description,
         url: canonical
-      }
-    ).replace(/</g, '\\u003c');
+      };
 
-    // SEO HEAD HTML
+    const jsonld = JSON.stringify(schema)
+      .replace(/</g, '\\u003c');
+
+    // Complete SEO head
     const head = `
-<title>${esc(title)}</title>
+      <title>${esc(title)}</title>
 
-<meta name="description" content="${esc(description)}">
+      <meta name="description" content="${esc(description)}">
+      <meta name="keywords" content="${esc(keywords)}">
 
-<meta name="keywords" content="${esc(keywordsContent)}">
+      <meta name="robots" content="${
+        seo.noindex ? 'noindex, nofollow' : 'index, follow'
+      }">
 
-<link rel="canonical" href="${esc(canonical)}">
+      <meta name="theme-color" content="${THEME_COLOR}">
 
-<meta property="og:type" content="${post ? 'article' : 'website'}">
+      <link rel="canonical" href="${esc(canonical)}">
 
-<meta property="og:title" content="${esc(seo.ogTitle || title)}">
+      <!-- Favicon -->
+      <link rel="icon" type="image/x-icon" href="/favicon.ico">
+      <link rel="shortcut icon" href="/favicon.ico">
+      <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 
-<meta property="og:description" content="${esc(
-      seo.ogDescription || description
-    )}">
+      <!-- Open Graph -->
+      <meta property="og:type" content="${post ? 'article' : 'website'}">
+      <meta property="og:site_name" content="${SITE_NAME}">
+      <meta property="og:locale" content="en_IN">
 
-<meta property="og:url" content="${esc(canonical)}">
+      <meta property="og:title" content="${esc(ogTitle)}">
+      <meta property="og:description" content="${esc(ogDescription)}">
+      <meta property="og:url" content="${esc(canonical)}">
 
-<meta property="og:image" content="${esc(image)}">
+      <meta property="og:image" content="${esc(image)}">
+      <meta property="og:image:alt" content="${esc(imageAlt)}">
+      <meta property="og:image:width" content="1200">
+      <meta property="og:image:height" content="630">
 
-<meta property="og:image:width" content="1200">
+      <!-- Twitter / X -->
+      <meta name="twitter:card" content="summary_large_image">
+      <meta name="twitter:title" content="${esc(twitterTitle)}">
+      <meta name="twitter:description" content="${esc(twitterDescription)}">
+      <meta name="twitter:image" content="${esc(twitterImage)}">
+      <meta name="twitter:image:alt" content="${esc(imageAlt)}">
 
-<meta property="og:image:height" content="630">
+      <!-- Structured Data -->
+      <script type="application/ld+json">${jsonld}</script>
 
-<meta name="twitter:card" content="summary_large_image">
+      ${globalTags.head_html || ''}
+    `;
 
-<meta name="twitter:title" content="${esc(
-      seo.twitterTitle || title
-    )}">
+    html = removeExistingSeoTags(html);
 
-<meta name="twitter:description" content="${esc(
-      seo.twitterDescription || description
-    )}">
+    html = html.replace(
+      '</head>',
+      `${head}</head>`
+    );
 
-<meta name="twitter:image" content="${esc(twitterImage)}">
+    html = html.replace(
+      '</body>',
+      `${globalTags.body_html || ''}</body>`
+    );
 
-<script type="application/ld+json">${jsonld}</script>
-
-${tags.head_html || ''}
-`;
-
-    // REMOVE EXISTING DUPLICATE SEO TAGS
-    html = html
-      .replace(
-        /<title\b[^>]*>[\s\S]*?<\/title>/gi,
-        ''
-      )
-      .replace(
-        /<meta\b(?=[^>]*\bname\s*=\s*["']description["'])[^>]*>/gi,
-        ''
-      )
-      .replace(
-        /<meta\b(?=[^>]*\bname\s*=\s*["']keywords["'])[^>]*>/gi,
-        ''
-      )
-      .replace(
-        /<link\b(?=[^>]*\brel\s*=\s*["']canonical["'])[^>]*>/gi,
-        ''
-      )
-      .replace(
-        /<meta\b(?=[^>]*\bproperty\s*=\s*["']og:)[^>]*>/gi,
-        ''
-      )
-      .replace(
-        /<meta\b(?=[^>]*\bname\s*=\s*["']twitter:)[^>]*>/gi,
-        ''
-      )
-      .replace(
-        /<script\b(?=[^>]*\btype\s*=\s*["']application\/ld\+json["'])[^>]*>[\s\S]*?<\/script>/gi,
-        ''
-      );
-
-    // INJECT SEO TAGS
-    html = html
-      .replace(
-        '</head>',
-        `${head}\n</head>`
-      )
-      .replace(
-        '</body>',
-        `${tags.body_html || ''}\n</body>`
-      );
-
-    // SEND HTML
     res
-      .status(200)
+      .status(post || seo ? 200 : 404)
       .type('html')
       .send(html);
-
   }
-
 });
