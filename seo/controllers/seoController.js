@@ -17,6 +17,7 @@ const DEFAULT_DESCRIPTION =
 
 const DEFAULT_OG_IMAGE = '/og-image.png';
 
+// HTML escape
 const esc = (value = '') =>
   String(value)
     .replaceAll('&', '&amp;')
@@ -24,20 +25,29 @@ const esc = (value = '') =>
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;');
 
+// Normalize URLs to production domain
 const abs = (base, value) => {
   if (!value) return '';
 
   try {
+    const baseUrl = new URL(base);
     const url = new URL(value, `${base}/`);
 
+    // If URL belongs to the same website,
+    // force production protocol, hostname and port.
+    if (url.hostname === baseUrl.hostname) {
+      url.protocol = baseUrl.protocol;
+      url.host = baseUrl.host;
+    }
+
+    // Remove localhost development URLs
     if (
       ['localhost', '127.0.0.1', '0.0.0.0'].includes(
         url.hostname
       )
     ) {
-      const productionBase = new URL(base);
-      url.protocol = productionBase.protocol;
-      url.host = productionBase.host;
+      url.protocol = baseUrl.protocol;
+      url.host = baseUrl.host;
     }
 
     return url.href;
@@ -46,6 +56,7 @@ const abs = (base, value) => {
   }
 };
 
+// Get meta keywords
 const getKeywords = (seo) => {
   const keywords =
     seo.metaKeywords ||
@@ -59,12 +70,16 @@ const getKeywords = (seo) => {
   return String(keywords || '');
 };
 
+// Remove existing SEO tags to prevent duplicates
 const removeExistingSeoTags = (html) => {
   const patterns = [
     /<title\b[^>]*>[\s\S]*?<\/title>/gi,
+
     /<meta\b[^>]*name=["']description["'][^>]*>/gi,
     /<meta\b[^>]*name=["']keywords["'][^>]*>/gi,
+    /<meta\b[^>]*name=["']robots["'][^>]*>/gi,
     /<meta\b[^>]*name=["']theme-color["'][^>]*>/gi,
+
     /<link\b[^>]*rel=["']canonical["'][^>]*>/gi,
 
     /<meta\b[^>]*property=["']og:[^"']+["'][^>]*>/gi,
@@ -81,14 +96,25 @@ const removeExistingSeoTags = (html) => {
 };
 
 export const createSeoController = ({ db, col }) => ({
+
+  // =========================================
+  // GET ALL SEO PAGES
+  // =========================================
+
   list: async (_req, res) => {
     const pages = await seoCollection(db)
-      .find({}, { projection: { _id: 0 } })
+      .find({}, {
+        projection: { _id: 0 }
+      })
       .sort({ path: 1 })
       .toArray();
 
     res.json(pages);
   },
+
+  // =========================================
+  // SAVE SEO PAGE
+  // =========================================
 
   save: async (req, res) => {
     const data = req.body || {};
@@ -118,6 +144,10 @@ export const createSeoController = ({ db, col }) => ({
     res.json(clean);
   },
 
+  // =========================================
+  // DELETE SEO PAGE
+  // =========================================
+
   remove: async (req, res) => {
     const pagePath = `/${req.params.path.replace(/^\/+/, '')}`;
 
@@ -128,13 +158,23 @@ export const createSeoController = ({ db, col }) => ({
     res.json({ ok: true });
   },
 
+  // =========================================
+  // GET GLOBAL SEO TAGS
+  // =========================================
+
   tags: async (_req, res) => {
     const tags = await tagCollection(db)
-      .find({}, { projection: { _id: 0 } })
+      .find({}, {
+        projection: { _id: 0 }
+      })
       .toArray();
 
     res.json(tags);
   },
+
+  // =========================================
+  // SAVE GLOBAL SEO TAGS
+  // =========================================
 
   saveTags: async (req, res) => {
     const tags = {
@@ -156,37 +196,55 @@ export const createSeoController = ({ db, col }) => ({
     res.json(tags);
   },
 
+  // =========================================
+  // SEO HTML RENDERER
+  // =========================================
+
   render: async (req, res) => {
+
+    // Production website URL
     const base = (
       process.env.SITE_URL ||
       `${req.protocol}://${req.get('host')}`
     ).replace(/\/$/, '');
 
+    // Requested page path
     const routePath = decodeURIComponent(
       req.query?.path || req.path || '/'
     ).split('?')[0] || '/';
 
+    // Find SEO data for normal page
     let seo = await seoCollection(db).findOne(
       { path: routePath },
-      { projection: { _id: 0 } }
+      {
+        projection: { _id: 0 }
+      }
     );
 
     let post = null;
 
-    // Dynamic story SEO
+    // =====================================
+    // DYNAMIC STORY SEO
+    // =====================================
+
     if (!seo && routePath.startsWith('/story/')) {
+
       const slug = routePath.slice(7);
 
-      post = await col('posts').findOne({
-        slug,
-        status: 'published',
-        deleted: { $ne: true }
-      }, {
-        projection: { _id: 0 }
-      });
+      post = await col('posts').findOne(
+        {
+          slug,
+          status: 'published',
+          deleted: { $ne: true }
+        },
+        {
+          projection: { _id: 0 }
+        }
+      );
 
       if (post) {
         seo = post.seo || {
+
           title:
             post.seo_title ||
             post.title,
@@ -262,25 +320,43 @@ export const createSeoController = ({ db, col }) => ({
       }
     }
 
+    // =====================================
+    // DEFAULT SEO
+    // =====================================
+
     seo ||= {
       title: SITE_NAME,
       description: DEFAULT_DESCRIPTION
     };
 
+    // Global site settings
     const settings =
-      await col('settings').findOne({ id: 'site' }) || {};
+      await col('settings').findOne({
+        id: 'site'
+      }) || {};
 
+    // Global SEO tags
     const globalTags =
-      await tagCollection(db).findOne({ id: 'global' }) || {};
+      await tagCollection(db).findOne({
+        id: 'global'
+      }) || {};
+
+    // =====================================
+    // META DATA
+    // =====================================
 
     const title =
       seo.title || SITE_NAME;
 
     const description =
-      routePath === '/' && (!seo.description || seo.description.length < 110)
+      routePath === '/' &&
+      (!seo.description || seo.description.length < 110)
         ? DEFAULT_DESCRIPTION
         : seo.description || DEFAULT_DESCRIPTION;
 
+    // IMPORTANT:
+    // This converts entrepreneurdesk.co:5173
+    // to entrepreneurdesk.co automatically.
     const canonical = abs(
       base,
       seo.canonicalUrl ||
@@ -331,7 +407,10 @@ export const createSeoController = ({ db, col }) => ({
 
     const keywords = getKeywords(seo);
 
-    // Read frontend HTML
+    // =====================================
+    // LOAD FRONTEND HTML
+    // =====================================
+
     let html;
 
     try {
@@ -343,7 +422,9 @@ export const createSeoController = ({ db, col }) => ({
         path.resolve(distPath, 'index.html'),
         'utf8'
       );
+
     } catch (error) {
+
       console.error('SEO HTML read error:', error);
 
       html = `
@@ -360,7 +441,10 @@ export const createSeoController = ({ db, col }) => ({
       `;
     }
 
-    // Structured data
+    // =====================================
+    // STRUCTURED DATA / JSON-LD
+    // =====================================
+
     const schema =
       seo.schema || {
         '@context': 'https://schema.org',
@@ -373,68 +457,99 @@ export const createSeoController = ({ db, col }) => ({
     const jsonld = JSON.stringify(schema)
       .replace(/</g, '\\u003c');
 
-    // Complete SEO head
+    // =====================================
+    // COMPLETE SEO HEAD
+    // =====================================
+
     const head = `
+
       <title>${esc(title)}</title>
 
       <meta name="description" content="${esc(description)}">
+
       <meta name="keywords" content="${esc(keywords)}">
 
       <meta name="robots" content="${
-        seo.noindex ? 'noindex, nofollow' : 'index, follow'
+        seo.noindex
+          ? 'noindex, nofollow'
+          : 'index, follow'
       }">
 
       <meta name="theme-color" content="${THEME_COLOR}">
 
       <link rel="canonical" href="${esc(canonical)}">
 
-      <!-- Favicon -->
+      <!-- FAVICON -->
+
       <link rel="icon" type="image/x-icon" href="/favicon.ico">
+
       <link rel="shortcut icon" href="/favicon.ico">
+
       <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 
-      <!-- Open Graph -->
+      <!-- OPEN GRAPH -->
+
       <meta property="og:type" content="${post ? 'article' : 'website'}">
+
       <meta property="og:site_name" content="${SITE_NAME}">
+
       <meta property="og:locale" content="en_IN">
 
       <meta property="og:title" content="${esc(ogTitle)}">
+
       <meta property="og:description" content="${esc(ogDescription)}">
+
       <meta property="og:url" content="${esc(canonical)}">
 
       <meta property="og:image" content="${esc(image)}">
+
       <meta property="og:image:alt" content="${esc(imageAlt)}">
+
       <meta property="og:image:width" content="1200">
+
       <meta property="og:image:height" content="630">
 
-      <!-- Twitter / X -->
+      <!-- TWITTER / X -->
+
       <meta name="twitter:card" content="summary_large_image">
+
       <meta name="twitter:title" content="${esc(twitterTitle)}">
+
       <meta name="twitter:description" content="${esc(twitterDescription)}">
+
       <meta name="twitter:image" content="${esc(twitterImage)}">
+
       <meta name="twitter:image:alt" content="${esc(imageAlt)}">
 
-      <!-- Structured Data -->
+      <!-- STRUCTURED DATA -->
+
       <script type="application/ld+json">${jsonld}</script>
 
       ${globalTags.head_html || ''}
+
     `;
 
+    // Remove duplicate SEO tags
     html = removeExistingSeoTags(html);
 
+    // Inject SEO into head
     html = html.replace(
       '</head>',
       `${head}</head>`
     );
 
+    // Inject global body tags
     html = html.replace(
       '</body>',
       `${globalTags.body_html || ''}</body>`
     );
 
+    // Send rendered HTML
     res
       .status(post || seo ? 200 : 404)
       .type('html')
       .send(html);
+
   }
+
 });
