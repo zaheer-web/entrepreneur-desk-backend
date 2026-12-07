@@ -17,7 +17,21 @@ const DEFAULT_DESCRIPTION =
 
 const DEFAULT_OG_IMAGE = '/og-image.png';
 
-// HTML escape
+// =========================================
+// SITE URL FROM ENV
+// =========================================
+
+const getSiteUrl = () => {
+  return (
+    process.env.SITE_URL ||
+    'https://entrepreneurdesk.co'
+  ).replace(/\/+$/, '');
+};
+
+// =========================================
+// HTML ESCAPE
+// =========================================
+
 const esc = (value = '') =>
   String(value)
     .replaceAll('&', '&amp;')
@@ -25,7 +39,10 @@ const esc = (value = '') =>
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;');
 
-// Normalize URLs to production domain
+// =========================================
+// NORMALIZE URL
+// =========================================
+
 const abs = (base, value) => {
   if (!value) return '';
 
@@ -33,19 +50,20 @@ const abs = (base, value) => {
     const baseUrl = new URL(base);
     const url = new URL(value, `${base}/`);
 
-    // If URL belongs to the same website,
-    // force production protocol, hostname and port.
-    if (url.hostname === baseUrl.hostname) {
+    const localHosts = [
+      'localhost',
+      '127.0.0.1',
+      '0.0.0.0'
+    ];
+
+    // Localhost URLs ko production domain par convert karo
+    if (localHosts.includes(url.hostname)) {
       url.protocol = baseUrl.protocol;
       url.host = baseUrl.host;
     }
 
-    // Remove localhost development URLs
-    if (
-      ['localhost', '127.0.0.1', '0.0.0.0'].includes(
-        url.hostname
-      )
-    ) {
+    // Same website ke URLs se incorrect port remove karo
+    if (url.hostname === baseUrl.hostname) {
       url.protocol = baseUrl.protocol;
       url.host = baseUrl.host;
     }
@@ -56,7 +74,50 @@ const abs = (base, value) => {
   }
 };
 
-// Get meta keywords
+// =========================================
+// CANONICAL URL GENERATOR
+// =========================================
+
+const getCanonicalUrl = (pagePath, existingCanonical = '') => {
+  const base = getSiteUrl();
+
+  if (!existingCanonical) {
+    return `${base}${pagePath}`;
+  }
+
+  try {
+    const canonical = new URL(existingCanonical, `${base}/`);
+    const site = new URL(base);
+
+    // Localhost canonical ko current page path ke production URL se replace karo
+    if (
+      ['localhost', '127.0.0.1', '0.0.0.0'].includes(
+        canonical.hostname
+      )
+    ) {
+      return `${base}${pagePath}`;
+    }
+
+    // Same domain hai to production host aur protocol use karo
+    if (canonical.hostname === site.hostname) {
+      canonical.protocol = site.protocol;
+      canonical.host = site.host;
+
+      return canonical.href;
+    }
+
+    // External canonical URL ko intentionally preserve karo
+    return canonical.href;
+
+  } catch {
+    return `${base}${pagePath}`;
+  }
+};
+
+// =========================================
+// META KEYWORDS
+// =========================================
+
 const getKeywords = (seo) => {
   const keywords =
     seo.metaKeywords ||
@@ -70,7 +131,10 @@ const getKeywords = (seo) => {
   return String(keywords || '');
 };
 
-// Remove existing SEO tags to prevent duplicates
+// =========================================
+// REMOVE DUPLICATE SEO TAGS
+// =========================================
+
 const removeExistingSeoTags = (html) => {
   const patterns = [
     /<title\b[^>]*>[\s\S]*?<\/title>/gi,
@@ -95,13 +159,18 @@ const removeExistingSeoTags = (html) => {
   return html;
 };
 
+// =========================================
+// SEO CONTROLLER
+// =========================================
+
 export const createSeoController = ({ db, col }) => ({
 
-  // =========================================
+  // =====================================
   // GET ALL SEO PAGES
-  // =========================================
+  // =====================================
 
   list: async (_req, res) => {
+
     const pages = await seoCollection(db)
       .find({}, {
         projection: { _id: 0 }
@@ -109,14 +178,25 @@ export const createSeoController = ({ db, col }) => ({
       .sort({ path: 1 })
       .toArray();
 
-    res.json(pages);
+    // Admin panel ko corrected canonical URL return karo
+    const updatedPages = pages.map((page) => ({
+      ...page,
+
+      canonicalUrl: getCanonicalUrl(
+        page.path,
+        page.canonicalUrl || page.canonical_url || ''
+      )
+    }));
+
+    res.json(updatedPages);
   },
 
-  // =========================================
+  // =====================================
   // SAVE SEO PAGE
-  // =========================================
+  // =====================================
 
   save: async (req, res) => {
+
     const data = req.body || {};
 
     if (!data.path || !data.title) {
@@ -129,40 +209,58 @@ export const createSeoController = ({ db, col }) => ({
       ? data.path
       : `/${data.path}`;
 
+    // Automatically generate canonical from .env
+    const canonicalUrl = getCanonicalUrl(
+      pathKey,
+      data.canonicalUrl || data.canonical_url || ''
+    );
+
     const clean = {
       ...data,
+
       path: pathKey,
+
+      canonicalUrl,
+
       updated_at: new Date().toISOString()
     };
 
     await seoCollection(db).updateOne(
       { path: pathKey },
-      { $set: clean },
-      { upsert: true }
+      {
+        $set: clean
+      },
+      {
+        upsert: true
+      }
     );
 
     res.json(clean);
   },
 
-  // =========================================
+  // =====================================
   // DELETE SEO PAGE
-  // =========================================
+  // =====================================
 
   remove: async (req, res) => {
+
     const pagePath = `/${req.params.path.replace(/^\/+/, '')}`;
 
     await seoCollection(db).deleteOne({
       path: pagePath
     });
 
-    res.json({ ok: true });
+    res.json({
+      ok: true
+    });
   },
 
-  // =========================================
+  // =====================================
   // GET GLOBAL SEO TAGS
-  // =========================================
+  // =====================================
 
   tags: async (_req, res) => {
+
     const tags = await tagCollection(db)
       .find({}, {
         projection: { _id: 0 }
@@ -172,11 +270,12 @@ export const createSeoController = ({ db, col }) => ({
     res.json(tags);
   },
 
-  // =========================================
+  // =====================================
   // SAVE GLOBAL SEO TAGS
-  // =========================================
+  // =====================================
 
   saveTags: async (req, res) => {
+
     const tags = {
       ...req.body,
       updated_at: new Date().toISOString()
@@ -190,32 +289,30 @@ export const createSeoController = ({ db, col }) => ({
           ...tags
         }
       },
-      { upsert: true }
+      {
+        upsert: true
+      }
     );
 
     res.json(tags);
   },
 
-  // =========================================
+  // =====================================
   // SEO HTML RENDERER
-  // =========================================
+  // =====================================
 
   render: async (req, res) => {
 
-    // Production website URL
-    const base = (
-      process.env.SITE_URL ||
-      `${req.protocol}://${req.get('host')}`
-    ).replace(/\/$/, '');
+    const base = getSiteUrl();
 
-    // Requested page path
     const routePath = decodeURIComponent(
       req.query?.path || req.path || '/'
     ).split('?')[0] || '/';
 
-    // Find SEO data for normal page
     let seo = await seoCollection(db).findOne(
-      { path: routePath },
+      {
+        path: routePath
+      },
       {
         projection: { _id: 0 }
       }
@@ -243,6 +340,7 @@ export const createSeoController = ({ db, col }) => ({
       );
 
       if (post) {
+
         seo = post.seo || {
 
           title:
@@ -329,13 +427,11 @@ export const createSeoController = ({ db, col }) => ({
       description: DEFAULT_DESCRIPTION
     };
 
-    // Global site settings
     const settings =
       await col('settings').findOne({
         id: 'site'
       }) || {};
 
-    // Global SEO tags
     const globalTags =
       await tagCollection(db).findOne({
         id: 'global'
@@ -354,14 +450,12 @@ export const createSeoController = ({ db, col }) => ({
         ? DEFAULT_DESCRIPTION
         : seo.description || DEFAULT_DESCRIPTION;
 
-    // IMPORTANT:
-    // This converts entrepreneurdesk.co:5173
-    // to entrepreneurdesk.co automatically.
-    const canonical = abs(
-      base,
+    // Canonical always uses production URL
+    const canonical = getCanonicalUrl(
+      routePath,
       seo.canonicalUrl ||
       seo.canonical_url ||
-      routePath
+      ''
     );
 
     const image = abs(
@@ -414,6 +508,7 @@ export const createSeoController = ({ db, col }) => ({
     let html;
 
     try {
+
       const distPath =
         process.env.FRONTEND_DIST_PATH ||
         path.resolve(here, '../../../frontend/dist');
@@ -442,7 +537,7 @@ export const createSeoController = ({ db, col }) => ({
     }
 
     // =====================================
-    // STRUCTURED DATA / JSON-LD
+    // JSON-LD STRUCTURED DATA
     // =====================================
 
     const schema =
@@ -529,22 +624,18 @@ export const createSeoController = ({ db, col }) => ({
 
     `;
 
-    // Remove duplicate SEO tags
     html = removeExistingSeoTags(html);
 
-    // Inject SEO into head
     html = html.replace(
       '</head>',
       `${head}</head>`
     );
 
-    // Inject global body tags
     html = html.replace(
       '</body>',
       `${globalTags.body_html || ''}</body>`
     );
 
-    // Send rendered HTML
     res
       .status(post || seo ? 200 : 404)
       .type('html')
