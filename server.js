@@ -6,6 +6,7 @@ import multer from "multer";
 import crypto from "node:crypto";
 import { verifyToken } from "@clerk/backend";
 import slugify from "slugify";
+import { registerSeoRoutes } from "./seo/routes/seoRoutes.js";
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -1444,7 +1445,10 @@ app.delete("/api/admin/media/:id", async (req, res) => {
   res.json({ ok: true });
 });
 
-// Sitemap
+// SEO module: metadata CRUD, server-rendered HTML, sitemap.xml and robots.txt
+registerSeoRoutes(app, { db, col, authenticate, admin });
+
+// Sitemap (legacy API endpoints retained for compatibility)
 app.get("/api/sitemap.xml", async (req, res) => {
   const base =
     process.env.SITE_URL ||
