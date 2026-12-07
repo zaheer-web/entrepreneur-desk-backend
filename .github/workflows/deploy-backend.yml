@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Deploy Backend
+      - name: Deploy Backend to VPS
         uses: appleboy/ssh-action@v1.2.2
 
         with:
@@ -22,53 +22,43 @@ jobs:
           port: 22
 
           script: |
+            set -e
+
+            echo "Starting Backend Deployment..."
+
             cd /var/www/entrepreneur-desk/backend
 
-            echo "Pulling latest backend code..."
-
+            echo "Pulling Latest Code..."
             git pull origin main
 
-            echo "Creating backend environment..."
-
-            umask 077
+            echo "Creating Environment File..."
 
             cat > .env << 'EOF'
             NODE_ENV=production
-
             PORT=5080
 
-            MONGO_URL=${{ secrets.MONGO_URL }}
+            MONGO_URL=mongodb://zaheer:Zaheer123@ac-xzlbwot-shard-00-00.hfs6bvz.mongodb.net:27017,ac-xzlbwot-shard-00-01.hfs6bvz.mongodb.net:27017,ac-xzlbwot-shard-00-02.hfs6bvz.mongodb.net:27017/?ssl=true&replicaSet=atlas-gjnms4-shard-0&authSource=admin
             DB_NAME=entrepreneur_desk
 
             SITE_URL=https://entrepreneurdesk.co
+            CORS_ORIGINS=https://entrepreneurdesk.co
 
             FRONTEND_DIST_PATH=/var/www/entrepreneur-desk/frontend/dist
 
-            CLERK_PUBLISHABLE_KEY=${{ secrets.CLERK_PUBLISHABLE_KEY }}
-            CLERK_SECRET_KEY=${{ secrets.CLERK_SECRET_KEY }}
+            CLERK_PUBLISHABLE_KEY=pk_test_bW92ZWQtZG9lLTkwNTEuY2xlcmsuYWNjb3VudHMuZGV2JA
+            CLERK_SECRET_KEY=sk_test_LZV9KiATDUsDkO78gfMTYyJKItlN0lpxYp1GOV0soj
 
-            ADMIN_EMAIL=${{ secrets.ADMIN_EMAIL }}
+            ADMIN_EMAIL=design.by.zaheer@gmail.com
             EOF
 
-            chmod 600 .env
-
-            echo "Checking frontend build..."
-
-            if [ -f /var/www/entrepreneur-desk/frontend/dist/index.html ]; then
-              echo "Frontend dist found successfully."
-            else
-              echo "WARNING: Frontend dist/index.html not found."
-              echo "Backend SEO renderer may return fallback HTML."
-            fi
-
-            echo "Installing backend dependencies..."
-
+            echo "Installing Dependencies..."
             npm install --omit=dev
 
-            echo "Restarting backend..."
+            echo "Restarting Backend..."
 
-            pm2 restart entrepreneur-desk-backend --update-env || pm2 start npm --name entrepreneur-desk-backend -- start
+            pm2 restart entrepreneur-desk-backend --update-env || \
+            pm2 start npm --name entrepreneur-desk-backend -- start
 
             pm2 save
 
-            echo "Backend deployment completed successfully!"
+            echo "Backend Deployment Completed Successfully!"
